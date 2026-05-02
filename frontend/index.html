@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Vectorless RAG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0e0f11;
+    --bg2: #161820;
+    --bg3: #1e2028;
+    --border: #2a2d38;
+    --border2: #383c4a;
+    --text: #dde1ec;
+    --muted: #7a7f96;
+    --accent: #4f7cff;
+    --accent2: #7c5fff;
+    --green: #3dd68c;
+    --amber: #f5a623;
+    --red: #e05a5a;
+    --radius: 8px;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6; }
+
+  /* Layout */
+  .shell { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+
+  /* Sidebar */
+  .sidebar {
+    background: var(--bg2);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .sidebar-header {
+    padding: 20px 18px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .logo { font-family: var(--mono); font-size: 13px; color: var(--accent); letter-spacing: 0.05em; }
+  .logo span { color: var(--accent2); }
+  .tagline { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .sidebar-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .sidebar-label { font-size: 10px; font-weight: 500; letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; margin-bottom: 10px; }
+
+  /* Stats pills */
+  .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stat-pill {
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 20px; padding: 3px 10px;
+    font-family: var(--mono); font-size: 11px; color: var(--text);
+  }
+  .stat-pill b { color: var(--accent); }
+
+  /* Upload zone */
+  .upload-zone {
+    border: 1px dashed var(--border2);
+    border-radius: var(--radius);
+    padding: 14px 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    font-size: 12px; color: var(--muted);
+  }
+  .upload-zone:hover, .upload-zone.drag { border-color: var(--accent); background: rgba(79,124,255,0.05); }
+  .upload-zone .icon { font-size: 22px; margin-bottom: 4px; }
+  .upload-zone small { display: block; font-size: 10px; margin-top: 2px; color: var(--muted); }
+  #file-input { display: none; }
+
+  /* URL input */
+  .url-row { display: flex; gap: 6px; margin-top: 8px; }
+  .url-row input {
+    flex: 1; background: var(--bg3); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 6px 10px;
+    color: var(--text); font-size: 12px; font-family: var(--mono);
+    outline: none;
+  }
+  .url-row input:focus { border-color: var(--accent); }
+  .url-row input::placeholder { color: var(--muted); }
+
+  /* Buttons */
+  .btn {
+    border: none; border-radius: var(--radius);
+    padding: 7px 14px; font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: opacity 0.15s, transform 0.1s;
+    font-family: var(--sans);
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { opacity: 0.88; }
+  .btn-danger { background: var(--red); color: #fff; padding: 6px 12px; font-size: 11px; }
+  .btn-danger:hover { opacity: 0.85; }
+  .btn-sm { padding: 5px 10px; font-size: 11px; }
+
+  /* Doc list */
+  .doc-list { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .doc-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 6px;
+    font-size: 12px; color: var(--muted);
+    border: 1px solid transparent;
+  }
+  .doc-item:hover { background: var(--bg3); border-color: var(--border); color: var(--text); }
+  .doc-item .doc-icon { font-size: 14px; }
+  .doc-item .doc-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-item .doc-chunks { font-family: var(--mono); font-size: 10px; color: var(--accent); }
+
+  .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border); }
+
+  /* Toast */
+  .toast-area { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 999; }
+  .toast {
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 10px 14px;
+    font-size: 12px; max-width: 280px;
+    animation: slide-in 0.2s ease;
+  }
+  .toast.success { border-left: 3px solid var(--green); }
+  .toast.error { border-left: 3px solid var(--red); }
+  .toast.loading { border-left: 3px solid var(--amber); }
+  @keyframes slide-in { from { opacity: 0; transform: translateX(20px); } }
+
+  /* Main */
+  .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .chat-area { flex: 1; overflow-y: auto; padding: 24px 32px; display: flex; flex-direction: column; gap: 20px; }
+
+  /* Messages */
+  .msg { display: flex; gap: 14px; max-width: 780px; }
+  .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg-avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; flex-shrink: 0; font-family: var(--mono);
+    border: 1px solid var(--border);
+  }
+  .msg.user .msg-avatar { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 11px; }
+  .msg.assistant .msg-avatar { background: var(--bg3); color: var(--accent2); }
+
+  .msg-body { flex: 1; }
+  .msg-bubble {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 12px 16px;
+    line-height: 1.65;
+  }
+  .msg.user .msg-bubble { background: rgba(79,124,255,0.12); border-color: rgba(79,124,255,0.3); }
+
+  .msg-bubble p { margin-bottom: 8px; }
+  .msg-bubble p:last-child { margin-bottom: 0; }
+
+  /* Sources */
+  .sources { margin-top: 10px; }
+  .sources-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 6px; }
+  .source-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .source-chip {
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 20px; padding: 3px 10px;
+    font-size: 11px; font-family: var(--mono); color: var(--muted);
+    cursor: pointer; transition: border-color 0.15s;
+  }
+  .source-chip:hover { border-color: var(--accent); color: var(--text); }
+  .source-chip .rank { color: var(--accent); }
+
+  /* Source detail popup */
+  .source-detail {
+    background: var(--bg3); border: 1px solid var(--border2);
+    border-radius: var(--radius); padding: 12px;
+    margin-top: 8px; font-size: 12px; color: var(--muted);
+    display: none;
+  }
+  .source-detail.open { display: block; }
+  .source-detail .preview { font-family: var(--mono); font-size: 11px; line-height: 1.6; margin-top: 6px; }
+
+  /* Empty state */
+  .empty {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    color: var(--muted); text-align: center; padding: 40px;
+  }
+  .empty .big { font-size: 40px; margin-bottom: 12px; }
+  .empty h2 { font-size: 16px; font-weight: 500; color: var(--text); margin-bottom: 6px; }
+  .empty p { font-size: 13px; max-width: 340px; line-height: 1.6; }
+
+  /* Input bar */
+  .input-bar {
+    border-top: 1px solid var(--border);
+    padding: 14px 24px;
+    background: var(--bg2);
+    display: flex; gap: 10px; align-items: flex-end;
+  }
+  .query-input {
+    flex: 1; background: var(--bg3); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 10px 14px;
+    color: var(--text); font-size: 14px; font-family: var(--sans);
+    resize: none; outline: none; min-height: 44px; max-height: 120px;
+    line-height: 1.5;
+  }
+  .query-input:focus { border-color: var(--accent); }
+  .query-input::placeholder { color: var(--muted); }
+
+  .send-btn {
+    background: var(--accent); color: #fff; border: none;
+    border-radius: var(--radius); width: 44px; height: 44px;
+    cursor: pointer; font-size: 16px; display: flex;
+    align-items: center; justify-content: center;
+    transition: opacity 0.15s;
+    flex-shrink: 0;
+  }
+  .send-btn:hover { opacity: 0.85; }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Top-K control */
+  .topk-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .topk-row input[type=range] { width: 80px; accent-color: var(--accent); }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+  /* Spinner */
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Progress bar */
+  .progress { height: 2px; background: var(--border); border-radius: 2px; margin-top: 8px; overflow: hidden; display: none; }
+  .progress.active { display: block; }
+  .progress-bar { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div class="logo">vector<span>less</span>-rag</div>
+        <a href="/visualizer" target="_blank" title="Open Index Visualizer" style="text-decoration:none;font-size:16px;color:var(--muted);transition:color 0.2s" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">👁️</a>
+      </div>
+      <div class="tagline">BM25 + TF-IDF · No embeddings</div>
+    </div>
+
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">Index stats</div>
+      <div class="stats">
+        <div class="stat-pill"><b id="stat-docs">0</b> docs</div>
+        <div class="stat-pill"><b id="stat-chunks">0</b> chunks</div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">Add documents</div>
+      <div class="upload-zone" id="upload-zone">
+        <div class="icon">📄</div>
+        <div>Drop files here or click</div>
+        <small>PDF · TXT · Markdown</small>
+      </div>
+      <input type="file" id="file-input" accept=".pdf,.txt,.md,.markdown" multiple>
+      <div class="progress" id="progress"><div class="progress-bar" id="progress-bar"></div></div>
+
+      <div class="url-row">
+        <input type="text" id="url-input" placeholder="https://..." spellcheck="false"/>
+        <button class="btn btn-primary btn-sm" onclick="ingestURL()">Fetch</button>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">Retrieval</div>
+      <div class="topk-row">
+        Top-K chunks
+        <input type="range" id="topk" min="1" max="10" value="5" oninput="document.getElementById('topk-val').textContent=this.value">
+        <span id="topk-val">5</span>
+      </div>
+    </div>
+
+    <div class="doc-list" id="doc-list">
+      <div style="font-size:11px;color:var(--muted);text-align:center;padding:12px">
+        No documents yet
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <button class="btn btn-danger btn-sm" style="width:100%" onclick="clearIndex()">Clear index</button>
+    </div>
+  </aside>
+
+  <!-- Main chat -->
+  <main class="main">
+    <div class="chat-area" id="chat-area">
+      <div class="empty" id="empty-state">
+        <div class="big">🔍</div>
+        <h2>Vectorless RAG</h2>
+        <p>Upload documents on the left, then ask questions. Retrieval uses BM25 + TF-IDF hybrid scoring — no embeddings needed.</p>
+      </div>
+    </div>
+
+    <div class="input-bar">
+      <textarea class="query-input" id="query-input" placeholder="Ask a question about your documents…" rows="1"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendQuery()}"
+        oninput="autoResize(this)"></textarea>
+      <button class="send-btn" id="send-btn" onclick="sendQuery()">↑</button>
+    </div>
+  </main>
+</div>
+
+<div class="toast-area" id="toast-area"></div>
+
+<script>
+const API = (window.location.protocol === 'file:') ? 'http://127.0.0.1:8000' : window.location.origin;
+
+
+// ── State ──────────────────────────────────────────────────────────────────
+let docs = {};  // source → chunk count (approximated)
+let messageCount = 0;
+
+// ── Boot ───────────────────────────────────────────────────────────────────
+async function boot() {
+  if (window.location.protocol === 'file:') {
+    toast("Running from file system. Connecting to " + API, "loading");
+  }
+
+
+  try {
+    const r = await fetch(`${API}/stats`);
+    if (!r.ok) throw new Error("Backend error");
+    const s = await r.json();
+    updateStats(s.num_docs, s.num_chunks);
+  } catch(e) {
+    console.error("Boot error:", e);
+    toast("Cannot reach backend. Is it running at " + API + "?", "error");
+  }
+}
+
+
+// ── Stats ──────────────────────────────────────────────────────────────────
+function updateStats(docs, chunks) {
+  document.getElementById('stat-docs').textContent = docs;
+  document.getElementById('stat-chunks').textContent = chunks;
+}
+
+async function refreshStats(retries = 3) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const r = await fetch(`${API}/stats`);
+      if (r.ok) {
+        const s = await r.json();
+        updateStats(s.num_docs, s.num_chunks);
+        return;
+      }
+    } catch(e) {
+      if (i === retries - 1) console.warn("Failed to refresh stats after retries:", e);
+      else await new Promise(resolve => setTimeout(resolve, 500)); // Wait before retry
+    }
+  }
+}
+
+
+
+// ── Upload zone ────────────────────────────────────────────────────────────
+const zone = document.getElementById('upload-zone');
+zone.onclick = () => document.getElementById('file-input').click();
+zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('drag'); };
+zone.ondragleave = () => zone.classList.remove('drag');
+zone.ondrop = (e) => {
+  e.preventDefault(); zone.classList.remove('drag');
+  ingestFiles([...e.dataTransfer.files]);
+};
+document.getElementById('file-input').onchange = (e) => ingestFiles([...e.target.files]);
+
+async function ingestFiles(files) {
+  const progress = document.getElementById('progress');
+  const bar = document.getElementById('progress-bar');
+  progress.classList.add('active');
+
+  for (let i = 0; i < files.length; i++) {
+    bar.style.width = `${((i) / files.length) * 100}%`;
+    const fd = new FormData();
+    fd.append('file', files[i]);
+    const id = toast(`Indexing ${files[i].name}…`, 'loading');
+    try {
+      const r = await fetch(`${API}/ingest/file`, { method: 'POST', body: fd });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail);
+      removeToast(id);
+      toast(`✓ ${files[i].name} — ${data.chunks_added} chunks`, 'success');
+      addDocItem(files[i].name, data.chunks_added);
+    } catch(e) {
+      removeToast(id);
+      toast(`✗ ${files[i].name}: ${e.message}`, 'error');
+    }
+  }
+
+  bar.style.width = '100%';
+  setTimeout(() => { progress.classList.remove('active'); bar.style.width = '0%'; }, 600);
+  await refreshStats();
+}
+
+async function ingestURL() {
+  const input = document.getElementById('url-input');
+  const url = input.value.trim();
+  if (!url.startsWith('http')) { toast('Enter a valid URL', 'error'); return; }
+  const id = toast(`Fetching ${url}…`, 'loading');
+  try {
+    const r = await fetch(`${API}/ingest/url`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ url })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail);
+    removeToast(id);
+    toast(`✓ URL — ${data.chunks_added} chunks`, 'success');
+    addDocItem(url, data.chunks_added);
+    input.value = '';
+    await refreshStats();
+  } catch(e) {
+    removeToast(id);
+    toast(`✗ ${e.message}`, 'error');
+  }
+}
+
+// ── Doc list ───────────────────────────────────────────────────────────────
+function addDocItem(source, chunks) {
+  const list = document.getElementById('doc-list');
+  // Clear empty state
+  const empty = list.querySelector('div');
+  if (empty && empty.textContent.includes('No documents')) empty.remove();
+
+  if (docs[source]) { docs[source] += chunks; return; }
+  docs[source] = chunks;
+
+  const ext = source.split('.').pop().toLowerCase();
+  const icons = { pdf: '📄', txt: '📝', md: '📋', markdown: '📋' };
+  const icon = source.startsWith('http') ? '🌐' : (icons[ext] || '📄');
+  const name = source.startsWith('http') ? new URL(source).hostname : source.split(/[\\/]/).pop();
+
+  const el = document.createElement('div');
+  el.className = 'doc-item';
+  el.innerHTML = `<span class="doc-icon">${icon}</span><span class="doc-name" title="${source}">${name}</span><span class="doc-chunks">${chunks}c</span>`;
+  list.appendChild(el);
+}
+
+// ── Query ──────────────────────────────────────────────────────────────────
+async function sendQuery() {
+  const input = document.getElementById('query-input');
+  const q = input.value.trim();
+  if (!q) return;
+
+  const topK = parseInt(document.getElementById('topk').value);
+  input.value = '';
+  autoResize(input);
+
+  document.getElementById('empty-state')?.remove();
+  appendMessage('user', q);
+
+  const assistantId = appendMessage('assistant', '<span class="spinner"></span>', false);
+  document.getElementById('send-btn').disabled = true;
+
+  try {
+    const r = await fetch(`${API}/query`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ question: q, top_k: topK })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail);
+
+    updateMessage(assistantId, data.answer, data.sources);
+  } catch(e) {
+    updateMessage(assistantId, `Error: ${e.message}`, []);
+  } finally {
+    document.getElementById('send-btn').disabled = false;
+  }
+}
+
+function appendMessage(role, html, isAssistant = true) {
+  const chat = document.getElementById('chat-area');
+  const id = `msg-${++messageCount}`;
+  const avatarLabel = role === 'user' ? 'You' : 'AI';
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+  div.id = id;
+  div.innerHTML = `
+    <div class="msg-avatar">${role === 'user' ? '▲' : '◆'}</div>
+    <div class="msg-body">
+      <div class="msg-bubble" id="${id}-bubble">${html}</div>
+    </div>
+  `;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return id;
+}
+
+function updateMessage(id, text, sources) {
+  const bubble = document.getElementById(`${id}-bubble`);
+  // Convert newlines to <p> tags
+  const html = text.split('\n\n').map(p => `<p>${p.replace(/\n/g,'<br>')}</p>`).join('');
+  bubble.innerHTML = html;
+
+  if (sources && sources.length > 0) {
+    const body = document.getElementById(id).querySelector('.msg-body');
+    const srcDiv = document.createElement('div');
+    srcDiv.className = 'sources';
+    srcDiv.innerHTML = `<div class="sources-label">Retrieved sources</div><div class="source-chips" id="${id}-chips"></div><div id="${id}-detail" class="source-detail"></div>`;
+    body.appendChild(srcDiv);
+
+    const chips = document.getElementById(`${id}-chips`);
+    sources.forEach((s, i) => {
+      const name = s.source.startsWith('http') ? new URL(s.source).hostname : s.source.split(/[\\/]/).pop();
+      const chip = document.createElement('div');
+      chip.className = 'source-chip';
+      chip.innerHTML = `<span class="rank">[${i+1}]</span> ${name}`;
+      chip.onclick = () => toggleDetail(id, s, i+1);
+      chips.appendChild(chip);
+    });
+  }
+
+  const chat = document.getElementById('chat-area');
+  chat.scrollTop = chat.scrollHeight;
+}
+
+let openDetail = null;
+function toggleDetail(msgId, source, num) {
+  const detail = document.getElementById(`${msgId}-detail`);
+  const key = `${msgId}-${num}`;
+  if (openDetail === key) {
+    detail.classList.remove('open');
+    openDetail = null;
+    return;
+  }
+  openDetail = key;
+  const name = source.source.startsWith('http') ? source.source : source.source.split(/[\\/]/).pop();
+  detail.innerHTML = `
+    <div><b>Source ${num}:</b> ${name} · chunk #${source.chunk_index}</div>
+    <div>BM25 rank: <b>${source.bm25_rank}</b> · TF-IDF rank: <b>${source.tfidf_rank}</b> · RRF score: <b>${source.score.toFixed(5)}</b></div>
+    <div class="preview">${source.preview}</div>
+  `;
+  detail.classList.add('open');
+}
+
+// ── Clear ──────────────────────────────────────────────────────────────────
+async function clearIndex() {
+  if (!confirm('Clear all indexed documents?')) return;
+  await fetch(`${API}/index`, { method: 'DELETE' });
+  docs = {};
+  document.getElementById('doc-list').innerHTML = `<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px">No documents yet</div>`;
+  updateStats(0, 0);
+  toast('Index cleared', 'success');
+}
+
+// ── UI utils ───────────────────────────────────────────────────────────────
+function autoResize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+let toastId = 0;
+function toast(msg, type='success') {
+  const area = document.getElementById('toast-area');
+  const id = `toast-${++toastId}`;
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.id = id;
+  el.textContent = msg;
+  area.appendChild(el);
+  if (type !== 'loading') setTimeout(() => el.remove(), 3500);
+  return id;
+}
+function removeToast(id) {
+  document.getElementById(id)?.remove();
+}
+
+boot();
+</script>
+</body>
+</html>

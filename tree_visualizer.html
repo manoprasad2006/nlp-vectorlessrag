@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Vectorless RAG — Index Tree Visualizer</title>
+<style>
+  :root {
+    --bg: #0e0f11; --bg2: #161820; --bg3: #1e2028;
+    --border: #2a2d38; --border2: #383c4a;
+    --text: #dde1ec; --muted: #7a7f96;
+    --accent: #4f7cff; --purple: #7c5fff;
+    --green: #3dd68c; --amber: #f5a623; --red: #e05a5a;
+    --blue: #378add; --teal: #1d9e75;
+    --radius: 8px; --mono: 'IBM Plex Mono', monospace; --sans: 'IBM Plex Sans', sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; min-height: 100vh; }
+  h1 { font-family: var(--mono); font-size: 14px; color: var(--purple); padding: 16px 20px 0; letter-spacing: 0.04em; }
+  h1 span { color: var(--accent); }
+
+  .layout { display: grid; grid-template-columns: 280px 1fr; gap: 0; min-height: calc(100vh - 50px); }
+  .sidebar { background: var(--bg2); border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .main { padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+
+  .section-label { font-size: 10px; letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; margin-bottom: 6px; }
+
+  .btn { border: none; border-radius: var(--radius); padding: 7px 14px; font-size: 12px; font-weight: 500; cursor: pointer; transition: opacity 0.15s; font-family: var(--sans); }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--accent); color: #fff; width: 100%; margin-top: 6px; }
+  .btn-primary:hover { opacity: 0.85; }
+
+  .query-row { display: flex; gap: 6px; }
+  .query-row input {
+    flex: 1; background: var(--bg3); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); padding: 7px 10px;
+    font-family: var(--mono); font-size: 12px; outline: none;
+  }
+  .query-row input:focus { border-color: var(--accent); }
+  .query-row input::placeholder { color: var(--muted); }
+  .query-row button {
+    background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius);
+    color: var(--text); padding: 7px 14px; font-size: 12px; cursor: pointer; font-family: var(--mono);
+  }
+  .query-row button:hover { border-color: var(--accent); }
+
+  .stats-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stat { background: var(--bg3); border: 1px solid var(--border); border-radius: 20px; padding: 3px 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .stat b { color: var(--accent); }
+
+  .chunk-list { display: flex; flex-direction: column; gap: 3px; max-height: 400px; overflow-y: auto; }
+  .chunk-pill {
+    background: var(--bg3); border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 8px; font-size: 11px; font-family: var(--mono); color: var(--muted);
+    cursor: pointer; transition: border-color 0.1s;
+  }
+  .chunk-pill:hover, .chunk-pill.active { border-color: var(--accent); color: var(--text); }
+  .chunk-pill .cid { color: var(--accent); margin-right: 4px; }
+
+  .tree-card {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px; overflow-x: auto;
+  }
+  svg#tree { min-width: 600px; width: 100%; overflow: visible; }
+
+  .result-list { display: flex; flex-direction: column; gap: 4px; }
+  .result-item {
+    background: var(--bg3); border: 1px solid var(--border); border-radius: 4px;
+    padding: 7px 10px; font-family: var(--mono); font-size: 11px;
+  }
+  .result-item .rrf { color: var(--green); float: right; }
+  .result-item .cid { color: var(--accent); }
+  .result-item .preview { color: var(--muted); margin-top: 3px; font-size: 10px; line-height: 1.5; }
+  .result-item .ranks { color: #444; font-size: 10px; margin-top: 2px; }
+
+  .empty { color: var(--muted); font-size: 12px; font-family: var(--mono); text-align: center; padding: 16px 0; }
+  ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .dot { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<h1>vector<span>less</span>-rag &nbsp;<span style="color:var(--muted);font-weight:400">/ index tree visualizer</span></h1>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div>
+      <button class="btn btn-primary" onclick="syncWithBackend()">↻ Sync with Backend</button>
+    </div>
+
+    <div>
+      <div class="section-label">Stats</div>
+      <div class="stats-row" id="stats-row">
+        <div class="stat"><b>0</b> chunks</div>
+        <div class="stat"><b>0</b> terms</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label">Indexed chunks</div>
+      <div class="chunk-list" id="chunk-list"><div class="empty">No documents yet</div></div>
+    </div>
+
+    <div style="margin-top:auto">
+       <button class="btn" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);width:100%" onclick="window.location.href='/'">← Back to Chat</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="tree-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <div class="section-label" style="margin:0">Inverted index tree — click any term node to drill down</div>
+        <div class="legend">
+          <span><div class="dot" style="background:#534AB7"></div>root</span>
+          <span><div class="dot" style="background:#4f7cff"></div>term</span>
+          <span><div class="dot" style="background:#1d9e75"></div>chunk</span>
+          <span><div class="dot" style="background:#f5a623;opacity:0.5"></div>selected</span>
+        </div>
+      </div>
+      <svg id="tree"><text x="50%" y="48" text-anchor="middle" font-size="12" fill="#444" font-family="IBM Plex Mono">Loading index data...</text></svg>
+    </div>
+
+    <div class="tree-card">
+      <div class="section-label" style="margin-bottom:10px">Query — BM25 + TF-IDF + RRF hybrid retrieval</div>
+      <div class="query-row">
+        <input id="query-input" type="text" placeholder="Type a query and press Enter…" onkeydown="if(event.key==='Enter')runQuery()"/>
+        <button onclick="runQuery()">Search</button>
+      </div>
+      <div id="result-area" style="margin-top:10px"><div class="empty">Run a query to see ranked results with BM25, TF-IDF, and RRF scores</div></div>
+    </div>
+  </main>
+</div>
+
+<script>
+const API = (window.location.protocol === 'file:') ? 'http://127.0.0.1:8000' : window.location.origin;
+const STOPWORDS=new Set(["a","an","the","and","or","but","in","on","at","to","for","of","with","by","from","is","was","are","were","be","been","have","has","had","do","does","did","will","would","could","should","may","might","it","its","i","you","we","they","he","she","as","if","so","no","not","than","then","when","where","which","who","what","how","all","any","each","both","more","also","up","about","into","through","this","that","these","those"]);
+const BM25_K1=1.5,BM25_B=0.75,RRF_K=60;
+let chunks=[],invertedIndex={},dfMap={},tfStore={},docLengths={},totalChunks=0,avgdl=0,selectedTerm=null;
+
+async function syncWithBackend() {
+  try {
+    const r = await fetch(`${API}/debug/index`);
+    const data = await r.json();
+    
+    invertedIndex = data.inverted_index || {};
+    dfMap = data.df || {};
+    tfStore = data.tf_store || {};
+    docLengths = data.doc_lengths || {};
+    totalChunks = data.total_chunks || 0;
+    avgdl = data.avgdl || 0;
+    chunks = Object.values(data.chunks || {});
+    
+    renderAll();
+  } catch(e) {
+    console.error("Sync failed:", e);
+    document.getElementById("tree").innerHTML = `<text x="50%" y="48" text-anchor="middle" font-size="12" fill="var(--red)" font-family="IBM Plex Mono">Connection failed. Is backend running?</text>`;
+  }
+}
+
+function tokenize(t){return t.toLowerCase().replace(/[^a-z0-9\s]/g," ").split(/\s+/).map(w=>w.trim()).filter(w=>w.length>1&&!STOPWORDS.has(w));}
+
+function bm25(term,cid){
+  const N=totalChunks,df=dfMap[term]||0;if(!df)return 0;
+  const idf=Math.log((N-df+0.5)/(df+0.5)+1);
+  const rawTf=(tfStore[cid]?.[term]||0)*(docLengths[cid]||1);
+  const dl=docLengths[cid]||avgdl;
+  const tf=(rawTf*(BM25_K1+1))/(rawTf+BM25_K1*(1-BM25_B+BM25_B*dl/Math.max(avgdl,1)));
+  return idf*tf;
+}
+function tfidf(term,cid){
+  const N=totalChunks,df=dfMap[term]||0;if(!df)return 0;
+  return (tfStore[cid]?.[term]||0)*(Math.log((N+1)/(df+1))+1);
+}
+
+function runQuery(){
+  const q=document.getElementById("query-input").value.trim();
+  if(!q||!totalChunks){return;}
+  const terms=tokenize(q);
+  const candidates=new Set();
+  terms.forEach(t=>(invertedIndex[t]||[]).forEach(c=>candidates.add(c)));
+  if(!candidates.size){document.getElementById("result-area").innerHTML='<div class="empty">No matching chunks found</div>';return;}
+  const bm25s={},tfs={};
+  candidates.forEach(c=>{bm25s[c]=terms.reduce((s,t)=>s+bm25(t,c),0);tfs[c]=terms.reduce((s,t)=>s+tfidf(t,c),0);});
+  const bR=Object.entries(bm25s).sort((a,b)=>b[1]-a[1]);
+  const tR=Object.entries(tfs).sort((a,b)=>b[1]-a[1]);
+  const bP=Object.fromEntries(bR.map(([c],i)=>[c,i+1]));
+  const tP=Object.fromEntries(tR.map(([c],i)=>[c,i+1]));
+  const rrf={};
+  [...candidates].forEach(c=>{rrf[c]=1/(RRF_K+(bP[c]||candidates.size+RRF_K))+1/(RRF_K+(tP[c]||candidates.size+RRF_K));});
+  const ranked=Object.entries(rrf).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  document.getElementById("result-area").innerHTML=`<div class="result-list">${ranked.map(([cid,score])=>{
+    const chunk=chunks.find(c=>c.id===cid);
+    const preview=chunk?chunk.text.slice(0,120)+(chunk.text.length>120?"…":""):"";
+    return `<div class="result-item">
+      <span class="cid">${cid}</span><span class="rrf">rrf ${score.toFixed(5)}</span>
+      <div class="preview">${preview}</div>
+      <div class="ranks">BM25 rank: ${bP[cid]||"—"} (score ${(bm25s[cid]||0).toFixed(4)}) &nbsp; TF-IDF rank: ${tP[cid]||"—"} (score ${(tfs[cid]||0).toFixed(4)})</div>
+    </div>`;
+  }).join("")}</div>`;
+  highlightTerms(terms);
+}
+
+function highlightTerms(terms){
+  document.querySelectorAll(".term-g").forEach(g=>{
+    const t=g.dataset.term;
+    g.querySelector("rect").style.stroke=terms.includes(t)?"#f5a623":"#4f7cff";
+    g.querySelector("rect").style.strokeWidth=terms.includes(t)?"2":"0.5";
+  });
+}
+
+function renderAll(){renderChunkList();renderStats();renderTree();}
+
+function renderChunkList(){
+  const el=document.getElementById("chunk-list");
+  if(!chunks.length){el.innerHTML='<div class="empty">No documents indexed</div>';return;}
+  el.innerHTML=chunks.map(c=>`<div class="chunk-pill"><span class="cid">${c.id}</span>${c.text.slice(0,36)}${c.text.length>36?"…":""}</div>`).join("");
+}
+
+function renderStats(){
+  const terms=Object.keys(invertedIndex).length;
+  document.getElementById("stats-row").innerHTML=`<div class="stat"><b>${totalChunks}</b> chunks</div><div class="stat"><b>${terms}</b> terms</div><div class="stat">avgdl <b>${avgdl.toFixed(1)}</b></div>`;
+}
+
+function renderTree(){
+  const svg=document.getElementById("tree");
+  const allTerms=Object.keys(invertedIndex).sort();
+  if(!allTerms.length){
+    svg.setAttribute("height","80");
+    svg.setAttribute("viewBox","0 0 680 80");
+    svg.innerHTML='<text x="340" y="44" text-anchor="middle" font-size="12" fill="#444" font-family="IBM Plex Mono">Index is empty. Go to Chat to upload docs.</text>';
+    return;
+  }
+
+  const W=680,ROW1_Y=50,ROW2_Y=130,ROW3_Y=210;
+  const maxTerms=Math.min(allTerms.length,8);
+  const visTerms=selectedTerm?[selectedTerm,...allTerms.filter(t=>t!==selectedTerm).slice(0,maxTerms-1)].slice(0,maxTerms):allTerms.slice(0,maxTerms);
+  const termSpacing=Math.min(90,Math.floor((W-60)/maxTerms));
+  const termStart=Math.round(W/2-(maxTerms-1)*termSpacing/2);
+  const RX=W/2,RW=200,RH=32;
+
+  let pathsHTML="",nodesHTML="";
+  pathsHTML+=`<line x1="${RX}" y1="${ROW1_Y+RH}" x2="${RX}" y2="${ROW1_Y+RH+2}" stroke="#534AB7" stroke-width="0.5"/>`;
+
+  visTerms.forEach((term,ti)=>{
+    const tx=termStart+ti*termSpacing;
+    const isSelected=selectedTerm===term;
+    const tChunks=invertedIndex[term]||[];
+    pathsHTML+=`<line x1="${RX}" y1="${ROW1_Y+RH}" x2="${tx}" y2="${ROW2_Y}" stroke="${isSelected?"#f5a623":"#2a2d38"}" stroke-width="${isSelected?1:0.5}" fill="none"/>`;
+    nodesHTML+=`<g class="term-g" data-term="${term}" style="cursor:pointer" onclick="selectTerm('${term}')">
+      <rect x="${tx-42}" y="${ROW2_Y}" width="84" height="26" rx="4" fill="${isSelected?"#1a1500":"#161820"}" stroke="${isSelected?"#f5a623":"#4f7cff"}" stroke-width="${isSelected?1.5:0.5}"/>
+      <text x="${tx}" y="${ROW2_Y+13}" text-anchor="middle" dominant-baseline="central" font-size="11" font-family="IBM Plex Mono" fill="${isSelected?"#f5a623":"#4f7cff"}">${term.slice(0,10)}</text>
+    </g>`;
+
+    if(isSelected){
+      const df=dfMap[term]||1;
+      const idf=Math.log((totalChunks-df+0.5)/(df+0.5)+1);
+      nodesHTML+=`<text x="${tx}" y="${ROW2_Y+38}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="#555555">df=${df} · idf≈${idf.toFixed(3)}</text>`;
+      const visChunks=tChunks.slice(0,4);
+      const spread=visChunks.length;
+      visChunks.forEach((cid,ci)=>{
+        const cx=tx+(ci-(spread-1)/2)*78;
+        const tf=(tfStore[cid]?.[term]||0);
+        const bScore=bm25(term,cid);
+        pathsHTML+=`<line x1="${tx}" y1="${ROW2_Y+26}" x2="${cx}" y2="${ROW3_Y}" stroke="#f5a623" stroke-width="0.5" stroke-dasharray="3 2" fill="none" opacity="0.5"/>`;
+        nodesHTML+=`<g>
+          <rect x="${cx-38}" y="${ROW3_Y}" width="76" height="24" rx="3" fill="#0d1a12" stroke="#1d9e75" stroke-width="0.5"/>
+          <text x="${cx}" y="${ROW3_Y+12}" text-anchor="middle" dominant-baseline="central" font-size="10" font-family="IBM Plex Mono" fill="#1d9e75">${cid}</text>
+        </g>
+        <text x="${cx}" y="${ROW3_Y+36}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="#555555">tf=${tf.toFixed(3)}</text>
+        <text x="${cx}" y="${ROW3_Y+48}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="#3dd68c">bm25≈${bScore.toFixed(3)}</text>`;
+      });
+      if(tChunks.length>4){
+        nodesHTML+=`<text x="${tx}" y="${ROW3_Y+62}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="#444">+${tChunks.length-4} more chunks</text>`;
+      }
+    }
+  });
+  if(allTerms.length>maxTerms){
+    nodesHTML+=`<text x="${W/2}" y="${ROW2_Y+40}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="#444">… +${allTerms.length-maxTerms} more terms</text>`;
+  }
+
+  const H=selectedTerm?290:180;
+  svg.setAttribute("height",H);
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  svg.innerHTML=`
+    <rect x="${RX-RW/2}" y="${ROW1_Y-2}" width="${RW}" height="${RH}" rx="6" fill="#120d20" stroke="#534AB7" stroke-width="1"/>
+    <text x="${RX}" y="${ROW1_Y+10}" text-anchor="middle" dominant-baseline="central" font-size="12" font-family="IBM Plex Mono" fill="#7c5fff" font-weight="500">inverted index</text>
+    <text x="${RX}" y="${ROW1_Y+24}" text-anchor="middle" dominant-baseline="central" font-size="10" font-family="IBM Plex Mono" fill="#534AB7">${Object.keys(invertedIndex).length} terms · ${totalChunks} chunks · avgdl=${avgdl.toFixed(1)}</text>
+    ${pathsHTML}${nodesHTML}
+  `;
+}
+
+function selectTerm(term){selectedTerm=selectedTerm===term?null:term;renderTree();}
+
+syncWithBackend();
+</script>
+</body>
+</html>
